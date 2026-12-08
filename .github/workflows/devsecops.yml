@@ -8,11 +8,14 @@ on:
 
 jobs:
   secrets:
+    name: 1. Scan de Secrets (Gitleaks)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Récupérer le code source
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
       - name: Scan des secrets
         run: |
           docker run --rm -v "$PWD:/path" \
@@ -25,11 +28,11 @@ jobs:
     steps:
       - name: Récupérer le code source
         uses: actions/checkout@v4
+
       - name: Exécuter Semgrep
-        uses: returntocorp/semgrep-action@v1
-        continue-on-error: true
-        with:
-          config: p/default
+        run: |
+          docker run --rm -v "$PWD:/src" \
+            semgrep/semgrep semgrep scan --config p/default --error /src
 
   sca-scan:
     name: 3. Scan des Dépendances SCA (Trivy)
@@ -37,13 +40,11 @@ jobs:
     steps:
       - name: Récupérer le code source
         uses: actions/checkout@v4
+
       - name: Scanner les dépendances (fs)
-        uses: aquasecurity/trivy-action@master
-        continue-on-error: true
-        with:
-          scan-type: 'fs'
-          scan-ref: '.'
-          severity: 'CRITICAL,HIGH'
+        run: |
+          docker run --rm -v "$PWD:/project" \
+            aquasec/trivy:latest fs --scanners vuln --severity CRITICAL,HIGH --exit-code 1 /project
 
   dockerfile-lint:
     name: 4. Lint du Dockerfile (Hadolint)
@@ -51,8 +52,11 @@ jobs:
     steps:
       - name: Récupérer le code source
         uses: actions/checkout@v4
+
       - name: Vérifier le Dockerfile
-        uses: hadolint/hadolint-action@v3.1.0
-        continue-on-error: true
-        with:
-          dockerfile: Dockerfile
+        run: |
+          if [ -f Dockerfile ]; then
+            docker run --rm -i hadolint/hadolint hadolint - < Dockerfile
+          else
+            echo "Aucun Dockerfile trouvé à la racine, étape ignorée."
+          fi
