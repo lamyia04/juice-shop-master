@@ -1,0 +1,93 @@
+name: DevSecOps Pipeline - Container & DAST
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  build-scan-sign-dast:
+    name: Build, Trivy Image, SBOM, Cosign & ZAP
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le code source
+        uses: actions/checkout@v4
+
+      - name: Localiser le contexte et le Dockerfile
+        id: paths
+        run: |
+          if [ -f "Dockerfile" ]; then
+            echo "context=." >> "$GITHUB_OUTPUT"
+            echo "dockerfile=Dockerfile" >> "$GITHUB_OUTPUT"
+          elif [ -f "juice-shop-master/Dockerfile" ]; then
+            echo "context=juice-shop-master" >> "$GITHUB_OUTPUT"
+            echo "dockerfile=juice-shop-master/Dockerfile" >> "$GITHUB_OUTPUT"
+          else
+            echo "Aucun Dockerfile trouvé"
+            exit 1
+          fi
+
+      - name: Construire l'image Docker locale
+        run: |
+          docker build -t juice-shop-pfa:${{ github.sha }} -f "${{ steps.paths.outputs.dockerfile }}" "${{ steps.paths.outputs.context }}"
+
+      - name: Scanner l'image avec Trivy
+        uses: aquasecurity/trivy-action@master
+        continue-on-error: true
+        with:
+          image-ref: "juice-shop-pfa:${{ github.sha }}"
+          format: 'table'
+          exit-code: '0'
+          severity: 'CRITICAL,HIGH'
+
+      - name: Générer le SBOM avec Syft
+        uses: anchore/sbom-action@v0
+        continue-on-error: true
+        with:
+          image: "juice-shop-pfa:${{ github.sha }}"
+          format: cyclonedx-json
+          output-file: sbom-juice-shop.json
+
+      - name: Téléverser le SBOM en artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with:
+          name: sbom-report
+          path: sbom-juice-shop.json
+
+      - name: Installer Cosign et signer l'image (clé de test)
+        continue-on-error: true
+        env:
+          COSIGN_PASSWORD: "pfa-cosign-temp-password"
+        run: |
+          curl -sSfL https://github.com/sigstore/cosign/releases/latest/download/cosign-linux-amd64 -o /tmp/cosign
+          chmod +x /tmp/cosign
+          /tmp/cosign generate-key-pair --output-key-prefix /tmp/cosign-pfa
+          /tmp/cosign sign --key /tmp/cosign-pfa.key --tlog-upload=false "juice-shop-pfa:${{ github.sha }}" || true
+          /tmp/cosign verify --key /tmp/cosign-pfa.pub --insecure-ignore-tlog "juice-shop-pfa:${{ github.sha }}" || true
+
+      - name: Démarrer le conteneur et lancer OWASP ZAP (DAST)
+        continue-on-error: true
+        run: |
+          mkdir -p zap-report
+          docker run -d --name juice-target -p 3000:3000 "juice-shop-pfa:${{ github.sha }}"
+          sleep 10
+          docker run --rm --network host -v "$(pwd)/zap-report:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py -t http://127.0.0.1:3000 -r zap-baseline.html || true
+          docker rm -f juice-target || true
+
+      - name: Téléverser le rapport DAST en artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with:
+          name: zap-dast-report
+          path: zap-report/
