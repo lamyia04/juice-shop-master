@@ -77,12 +77,16 @@ jobs:
         continue-on-error: true
         run: |
           mkdir -p zap-report
-          docker run -d --name juice-target -p 3000:3000 "juice-shop-pfa:${{ github.sha }}"
-          sleep 10
-          docker run --rm --network host -v "$(pwd)/zap-report:/zap/wrk:rw" \
+          chmod 777 zap-report
+          docker network create pfa-net || true
+          docker run -d --network pfa-net --name juice-target "juice-shop-pfa:${{ github.sha }}"
+          sleep 15
+          docker run --rm --network pfa-net -v "$(pwd)/zap-report:/zap/wrk:rw" \
             ghcr.io/zaproxy/zaproxy:stable \
-            zap-baseline.py -t http://127.0.0.1:3000 -r zap-baseline.html || true
+            zap-baseline.py -t http://juice-target:3000 -r zap-baseline.html -I || true
+          ls -la zap-report/
           docker rm -f juice-target || true
+          docker network rm pfa-net || true
 
       - name: Téléverser le rapport DAST en artifact
         uses: actions/upload-artifact@v4
