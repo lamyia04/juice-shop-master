@@ -7,19 +7,17 @@ on:
     branches: [ main ]
 
 jobs:
-  secrets-scan:
-    name: 1. Scan de Secrets (Gitleaks)
+  secrets:
     runs-on: ubuntu-latest
     steps:
-      - name: Récupérer le code source
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Exécuter Gitleaks
-        uses: gitleaks/gitleaks-action@v2
-        continue-on-error: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Scan des secrets
+        run: |
+          docker run --rm -v "$PWD:/path" \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
+            zricethezav/gitleaks:latest detect --source=/path --verbose
 
   sast-scan:
     name: 2. Analyse Statique SAST (Semgrep)
