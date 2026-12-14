@@ -1,0 +1,85 @@
+name: DevSecOps Pipeline - IaC & Secrets (OIDC + Vault)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  iac-checkov:
+    name: 1. Scan IaC (Checkov)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le code source
+        uses: actions/checkout@v4
+
+      - name: Scanner les manifestes IaC / Compose / Terraform avec Checkov
+        run: |
+          mkdir -p checkov-report
+          docker run --rm \
+            -v "$PWD:/tf" \
+            -w /tf \
+            bridgecrew/checkov:latest \
+            -d . \
+            --framework terraform kubernetes dockerfile docker_compose \
+            --output cli --output json --output-file-path /tf/checkov-report \
+            --soft-fail
+
+      - name: Téléverser le rapport Checkov en artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkov-iac-report
+          path: checkov-report/
+
+  secrets-oidc-vault:
+    name: 2. Authentification OIDC & Secrets (HashiCorp Vault)
+    runs-on: ubuntu-latest
+    needs: [iac-checkov]
+    env:
+      VAULT_ADDR: ${{ vars.VAULT_ADDR }}
+      VAULT_OIDC_ROLE: ${{ vars.VAULT_OIDC_ROLE }}
+      VAULT_SECRET_PATH: ${{ vars.VAULT_SECRET_PATH }}
+    steps:
+      - name: Récupérer le code source
+        uses: actions/checkout@v4
+
+      - name: Récupérer le jeton OIDC GitHub et s'authentifier sur Vault
+        run: |
+          set -euo pipefail
+
+          if [ -z "${VAULT_ADDR:-}" ] || [ -z "${VAULT_OIDC_ROLE:-}" ] || [ -z "${VAULT_SECRET_PATH:-}" ]; then
+            echo "Variables Vault manquantes (VAULT_ADDR, VAULT_OIDC_ROLE, VAULT_SECRET_PATH). Étape ignorée en mode démo."
+            exit 0
+          fi
+
+          OIDC_TOKEN=$(curl -sS \
+            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=vault" | jq -r '.value')
+
+          if [ -z "$OIDC_TOKEN" ] || [ "$OIDC_TOKEN" = "null" ]; then
+            echo "Impossible d'obtenir le jeton OIDC GitHub Actions."
+            exit 1
+          fi
+
+          VAULT_TOKEN=$(curl -sS --request POST \
+            --data "{\"role\":\"${VAULT_OIDC_ROLE}\",\"jwt\":\"${OIDC_TOKEN}\"}" \
+            "${VAULT_ADDR}/v1/auth/jwt/login" | jq -r '.auth.client_token')
+
+          if [ -z "$VAULT_TOKEN" ] || [ "$VAULT_TOKEN" = "null" ]; then
+            echo "Échec de l'authentification OIDC auprès de Vault."
+            exit 1
+          fi
+
+          SECRET_VALUE=$(curl -sS \
+            -H "X-Vault-Token: ${VAULT_TOKEN}" \
+            "${VAULT_ADDR}/v1/${VAULT_SECRET_PATH}" | jq -r '.data.data // .data')
+
+          echo "Authentification OIDC -> Vault réussie et secret récupéré en mémoire."
+          echo "SECRET_PAYLOAD=$SECRET_VALUE" >> "$GITHUB_ENV"
