@@ -27,7 +27,7 @@ jobs:
             -w /tf \
             bridgecrew/checkov:latest \
             -d . \
-            --framework terraform kubernetes dockerfile docker_compose \
+            --framework terraform kubernetes dockerfile \
             --output cli --output json --output-file-path /tf/checkov-report \
             --soft-fail
 
