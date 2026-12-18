@@ -1,4 +1,4 @@
-name: DevSecOps Pipeline - PFA
+name: DevSecOps Pipeline - gitleaks,sast,sca,df
 
 on:
   push:
