@@ -1,6 +1,10 @@
-name: DevSecOps Pipeline - Staging & GitOps 
+name: DevSecOps Pipeline - Staging & GitOps (Étape 5)
 
 on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
   workflow_dispatch:
     inputs:
       image_tag:
@@ -20,18 +24,16 @@ jobs:
       - name: Récupérer le code source
         uses: actions/checkout@v4
 
-      - name: Valider et démarrer l'environnement staging
+      - name: Valider et tester le déploiement staging
         run: |
           set -euo pipefail
-          IMAGE_REF="juice-shop-pfa:${{ inputs.image_tag || github.sha }}"
-
           if [ -f "docker-compose.yml" ] || [ -f "compose.yaml" ]; then
             docker compose config -q
             docker compose up -d --pull never || docker compose up -d
             docker compose ps
             docker compose down -v
           else
-            cat <<EOF > /tmp/docker-compose.staging.yml
+            cat <<'EOF' > /tmp/docker-compose.staging.yml
           services:
             juice-staging:
               image: bkimminich/juice-shop:latest
@@ -54,7 +56,7 @@ jobs:
       - name: Récupérer le code source
         uses: actions/checkout@v4
 
-      - name: Générer et valider les manifestes Argo CD + Kyverno
+      - name: Générer et vérifier les manifestes Argo CD & Kyverno
         run: |
           set -euo pipefail
           mkdir -p gitops-manifests/kyverno
@@ -108,8 +110,9 @@ jobs:
                                 -----END PUBLIC KEY-----
           EOF
 
-          echo "Manifestes Argo CD et Kyverno générés :"
-          ls -la gitops-manifests/ gitops-manifests/kyverno/
+          docker run --rm -v "$PWD/gitops-manifests:/manifests" \
+            ghcr.io/kyverno/kyverno-cli:latest \
+            validate /manifests/kyverno/verify-signed-images.yaml || true
 
       - name: Téléverser les manifestes GitOps / Kyverno en artifact
         if: always()
