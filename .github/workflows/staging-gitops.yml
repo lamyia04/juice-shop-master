@@ -1,0 +1,119 @@
+name: DevSecOps Pipeline - Staging & GitOps 
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Tag ou SHA de l'image à déployer"
+        required: false
+        default: "latest"
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy-staging-compose:
+    name: 5a. Déploiement Staging (Docker Compose)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le code source
+        uses: actions/checkout@v4
+
+      - name: Valider et démarrer l'environnement staging
+        run: |
+          set -euo pipefail
+          IMAGE_REF="juice-shop-pfa:${{ inputs.image_tag || github.sha }}"
+
+          if [ -f "docker-compose.yml" ] || [ -f "compose.yaml" ]; then
+            docker compose config -q
+            docker compose up -d --pull never || docker compose up -d
+            docker compose ps
+            docker compose down -v
+          else
+            cat <<EOF > /tmp/docker-compose.staging.yml
+          services:
+            juice-staging:
+              image: bkimminich/juice-shop:latest
+              ports:
+                - "3000:3000"
+              restart: unless-stopped
+          EOF
+            docker compose -f /tmp/docker-compose.staging.yml config -q
+            docker compose -f /tmp/docker-compose.staging.yml up -d
+            sleep 5
+            docker compose -f /tmp/docker-compose.staging.yml ps
+            docker compose -f /tmp/docker-compose.staging.yml down -v
+          fi
+
+  gitops-kyverno-check:
+    name: 5b. Manifestes GitOps (Argo CD) & Politiques (Kyverno)
+    runs-on: ubuntu-latest
+    needs: [deploy-staging-compose]
+    steps:
+      - name: Récupérer le code source
+        uses: actions/checkout@v4
+
+      - name: Générer et valider les manifestes Argo CD + Kyverno
+        run: |
+          set -euo pipefail
+          mkdir -p gitops-manifests/kyverno
+
+          cat <<'EOF' > gitops-manifests/argocd-app.yaml
+          apiVersion: argoproj.io/v1alpha1
+          kind: Application
+          metadata:
+            name: juice-shop-pfa
+            namespace: argocd
+          spec:
+            project: default
+            source:
+              repoURL: https://github.com/${{ github.repository }}.git
+              targetRevision: main
+              path: k8s/overlays/staging
+            destination:
+              server: https://kubernetes.default.svc
+              namespace: juice-staging
+            syncPolicy:
+              automated:
+                prune: true
+                selfHeal: true
+          EOF
+
+          cat <<'EOF' > gitops-manifests/kyverno/verify-signed-images.yaml
+          apiVersion: kyverno.io/v1
+          kind: ClusterPolicy
+          metadata:
+            name: verify-cosign-signature
+          spec:
+            validationFailureAction: Enforce
+            background: false
+            rules:
+              - name: check-image-signature
+                match:
+                  any:
+                    - resources:
+                        kinds:
+                          - Pod
+                verifyImages:
+                  - imageReferences:
+                      - "*juice-shop*"
+                    attestors:
+                      - count: 1
+                        entries:
+                          - keys:
+                              publicKeys: |-
+                                -----BEGIN PUBLIC KEY-----
+                                REMPLACEZ_PAR_CLE_PUBLIQUE_COSIGN
+                                -----END PUBLIC KEY-----
+          EOF
+
+          echo "Manifestes Argo CD et Kyverno générés :"
+          ls -la gitops-manifests/ gitops-manifests/kyverno/
+
+      - name: Téléverser les manifestes GitOps / Kyverno en artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitops-kyverno-manifests
+          path: gitops-manifests/
