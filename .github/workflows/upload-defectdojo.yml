@@ -1,0 +1,49 @@
+name: Upload Reports to DefectDojo
+
+on:
+  workflow_run:
+    workflows: ["DevSecOps", "Container DAST", "IaC"] # Remplace par les vrais 'name:' en haut de tes 3 fichiers
+    types: [completed]
+
+jobs:
+  upload:
+    name: Envoi vers DefectDojo
+    runs-on: self-hosted
+    if: always()
+    env:
+      DOJO_URL: ${{ vars.DEFECTDOJO_URL }}
+      DOJO_API_KEY: ${{ secrets.DEFECTDOJO_API_KEY }}
+      ENGAGEMENT_ID: ${{ vars.DEFECTDOJO_ENGAGEMENT_ID }}
+    steps:
+      - name: Télécharger les rapports du workflow terminé
+        uses: actions/download-artifact@v4
+        with:
+          path: ./reports
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ github.event.workflow_run.id }}
+
+      - name: Envoyer les rapports vers DefectDojo
+        shell: bash
+        run: |
+          set -euo pipefail
+          send_report() {
+            local file="$1"
+            local scan_type="$2"
+            if [ -f "$file" ]; then
+              echo "Envoi de $file ($scan_type)..."
+              curl -sf -X POST "${DOJO_URL}/api/v2/import-scan/" \
+                -H "Authorization: Token ${DOJO_API_KEY}" \
+                -F "engagement=${ENGAGEMENT_ID}" \
+                -F "scan_type=${scan_type}" \
+                -F "active=true" \
+                -F "verified=false" \
+                -F "file=@${file}"
+              echo " -> OK"
+            fi
+          }
+          # Adapte les chemins si tes fichiers ont d'autres noms
+          find ./reports -name "*gitleaks*.json" -exec bash -c 'send_report "$0" "Gitleaks Scan"' {} \;
+          find ./reports -name "*semgrep*.json" -exec bash -c 'send_report "$0" "Semgrep JSON Report"' {} \;
+          find ./reports -name "*trivy*.json" -exec bash -c 'send_report "$0" "Trivy Scan"' {} \;
+          find ./reports -name "*checkov*.json" -exec bash -c 'send_report "$0" "Checkov Scan"' {} \;
+          find ./reports -name "*zap*.json" -exec bash -c 'send_report "$0" "ZAP Scan"' {} \;
