@@ -2,8 +2,13 @@ name: Upload Reports to DefectDojo
 
 on:
   workflow_run:
-    workflows: ["DevSecOps", "Container DAST", "IaC"] # Remplace par les vrais 'name:' en haut de tes 3 fichiers
+    workflows:
+      - "DevSecOps Pipeline - gitleaks,sast,sca,df"
+      - "DevSecOps Pipeline - Container & DAST"
+      - "DevSecOps Pipeline - IaC & Secrets (OIDC + Vault)"
+      - "DevSecOps Pipeline - Staging & GitOps (Étape 5)"
     types: [completed]
+  workflow_dispatch:
 
 jobs:
   upload:
@@ -17,6 +22,7 @@ jobs:
     steps:
       - name: Télécharger les rapports du workflow terminé
         uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           path: ./reports
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -41,9 +47,7 @@ jobs:
               echo " -> OK"
             fi
           }
-          # Adapte les chemins si tes fichiers ont d'autres noms
-          find ./reports -name "*gitleaks*.json" -exec bash -c 'send_report "$0" "Gitleaks Scan"' {} \;
-          find ./reports -name "*semgrep*.json" -exec bash -c 'send_report "$0" "Semgrep JSON Report"' {} \;
-          find ./reports -name "*trivy*.json" -exec bash -c 'send_report "$0" "Trivy Scan"' {} \;
+
           find ./reports -name "*checkov*.json" -exec bash -c 'send_report "$0" "Checkov Scan"' {} \;
+          find ./reports -name "*sbom*.json" -exec bash -c 'send_report "$0" "CycloneDX Scan"' {} \;
           find ./reports -name "*zap*.json" -exec bash -c 'send_report "$0" "ZAP Scan"' {} \;
