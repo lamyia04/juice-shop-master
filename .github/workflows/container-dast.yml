@@ -83,7 +83,7 @@ jobs:
           sleep 15
           docker run --rm --network pfa-net -v "$(pwd)/zap-report:/zap/wrk:rw" \
             ghcr.io/zaproxy/zaproxy:stable \
-            zap-baseline.py -t http://juice-target:3000 -r zap-baseline.html -I || true
+            zap-baseline.py -t http://juice-target:3000 -r zap-baseline.html -J zap-report.json -I || true
           ls -la zap-report/
           docker rm -f juice-target || true
           docker network rm pfa-net || true
