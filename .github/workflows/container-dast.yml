@@ -37,14 +37,13 @@ jobs:
         run: |
           docker build -t juice-shop-pfa:${{ github.sha }} -f "${{ steps.paths.outputs.dockerfile }}" "${{ steps.paths.outputs.context }}"
 
-      - name: Scanner l'image avec Trivy
-        uses: aquasecurity/trivy-action@master
+      - name: Scanner l'image avec Trivy (table + JSON)
         continue-on-error: true
-        with:
-          image-ref: "juice-shop-pfa:${{ github.sha }}"
-          format: 'table'
-          exit-code: '0'
-          severity: 'CRITICAL,HIGH'
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:latest image --severity CRITICAL,HIGH --format table "juice-shop-pfa:${{ github.sha }}"
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:latest image --severity CRITICAL,HIGH --format json -o /tmp/trivy-image.json "juice-shop-pfa:${{ github.sha }}" || true
 
       - name: Générer le SBOM avec Syft
         uses: anchore/sbom-action@v0
