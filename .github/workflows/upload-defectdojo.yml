@@ -29,25 +29,28 @@ jobs:
           run-id: ${{ github.event.workflow_run.id }}
 
       - name: Envoyer les rapports vers DefectDojo
-        shell: bash
+        shell: powershell
         run: |
-          set -euo pipefail
-          send_report() {
-            local file="$1"
-            local scan_type="$2"
-            if [ -f "$file" ]; then
-              echo "Envoi de $file ($scan_type)..."
-              curl -sf -X POST "${DOJO_URL}/api/v2/import-scan/" \
-                -H "Authorization: Token ${DOJO_API_KEY}" \
-                -F "engagement=${ENGAGEMENT_ID}" \
-                -F "scan_type=${scan_type}" \
-                -F "active=true" \
-                -F "verified=false" \
-                -F "file=@${file}"
-              echo " -> OK"
-            fi
+          $ErrorActionPreference = "Stop"
+
+          function Send-Report($file, $scanType) {
+            Write-Host "Envoi de $file ($scanType)..."
+            curl.exe -sS -f -X POST "$env:DOJO_URL/api/v2/import-scan/" `
+              -H "Authorization: Token $env:DOJO_API_KEY" `
+              -F "engagement=$env:ENGAGEMENT_ID" `
+              -F "scan_type=$scanType" `
+              -F "active=true" `
+              -F "verified=false" `
+              -F "file=@$file"
+            Write-Host " -> OK"
           }
 
-          find ./reports -name "*checkov*.json" -exec bash -c 'send_report "$0" "Checkov Scan"' {} \;
-          find ./reports -name "*sbom*.json" -exec bash -c 'send_report "$0" "CycloneDX Scan"' {} \;
-          find ./reports -name "*zap*.json" -exec bash -c 'send_report "$0" "ZAP Scan"' {} \;
+          if (Test-Path "./reports") {
+            Get-ChildItem -Path "./reports" -Recurse -Filter "*.json" | ForEach-Object {
+              if ($_.Name -like "*checkov*") { Send-Report $_.FullName "Checkov Scan" }
+              elseif ($_.Name -like "*sbom*") { Send-Report $_.FullName "CycloneDX Scan" }
+              elseif ($_.Name -like "*zap*") { Send-Report $_.FullName "ZAP Scan" }
+            }
+          } else {
+            Write-Host "Aucun dossier ./reports trouvé."
+          }
